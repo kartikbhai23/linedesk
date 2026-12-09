@@ -1,7 +1,8 @@
 // Plays a scripted call through the real API, so the inbox shows a live call without any
-// telephony or speech provider. Usage: pnpm --filter @linedesk/agent simulate [script] [--fast] [--to <number>]
+// telephony or speech provider. Usage: pnpm --filter @linedesk/agent simulate [script] [--fast] [--to <number>] [--list] [--help]
 // The number dialled: --to, else SIM_TO_NUMBER, else the install's only Linedesk number.
 import { pathToFileURL } from 'node:url'
+import { parseArgs as nodeParseArgs } from 'node:util'
 import { callListNumbers } from '@linedesk/actions'
 import { ActionError, apiClientFromEnv, type ApiClient } from './api-client.ts'
 import { startCall } from './call-session.ts'
@@ -36,13 +37,63 @@ export async function playScript(api: ApiClient, script: SimScript, { to, wait =
   return call.callId
 }
 
-/** `--to <number>` or `--to=<number>`; the rest are the script name and flags. */
+/** `--to <number>` or `--to=<number>`; `--fast`, `--list`, `--help`; rejects unknown flags. */
 export function parseArgs(args: string[]) {
-  const at = args.findIndex(a => a === '--to' || a.startsWith('--to='))
-  const to = at < 0 ? undefined : args[at]!.startsWith('--to=') ? args[at]!.slice(5) : args[at + 1]
-  if (at >= 0 && !to) throw new Error('--to needs a number: --to <your Linedesk number>')
-  const rest = at < 0 ? args : args.filter((_, i) => i !== at && !(args[at] === '--to' && i === at + 1))
-  return { to, fast: rest.includes('--fast'), name: rest.find(a => !a.startsWith('--')) ?? 'leak' }
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!
+    if (arg === '--to') {
+      if (!args[i + 1] || args[i + 1]!.startsWith('-')) {
+        throw new Error('--to needs a number: --to <your Linedesk number>')
+      }
+      i += 1
+      continue
+    }
+    if (arg.startsWith('--to=')) {
+      if (!arg.slice(5)) throw new Error('--to needs a number: --to <your Linedesk number>')
+      continue
+    }
+    if (arg === '--fast' || arg === '--help' || arg === '-h' || arg === '--list') continue
+    if (arg.startsWith('-')) throw new Error(`unknown flag "${arg}"`)
+  }
+  const { values, positionals } = nodeParseArgs({
+    args,
+    allowPositionals: true,
+    strict: true,
+    options: {
+      to: { type: 'string' },
+      fast: { type: 'boolean', default: false },
+      help: { type: 'boolean', short: 'h', default: false },
+      list: { type: 'boolean', default: false },
+    },
+  })
+  return {
+    to: values.to,
+    fast: values.fast,
+    help: values.help,
+    list: values.list,
+    name: positionals[0] ?? 'leak',
+  }
+}
+
+export function formatScriptList(): string {
+  return Object.entries(simScripts)
+    .map(([name, script]) => `  ${name.padEnd(10)} ${script.from}  ${script.result.outcome}`)
+    .join('\n')
+}
+
+export function formatHelp(): string {
+  return [
+    'Usage: pnpm --filter @linedesk/agent simulate [script] [options]',
+    '',
+    'Options:',
+    '  --to <number>   Number to dial (default: SIM_TO_NUMBER or only Linedesk number)',
+    '  --fast          Skip speaking delays between turns',
+    '  --list          List available scripts with caller number and outcome',
+    '  --help, -h      Show this help message',
+    '',
+    'Scripts:',
+    formatScriptList(),
+  ].join('\n')
 }
 
 /** The number to dial when none is given: the install's only Linedesk number; otherwise says what to pass. */
@@ -71,7 +122,15 @@ export function explain(e: unknown): unknown {
 }
 
 async function main() {
-  const { to: given, fast, name } = parseArgs(process.argv.slice(2))
+  const { to: given, fast, help, list, name } = parseArgs(process.argv.slice(2))
+  if (help) {
+    console.log(formatHelp())
+    return
+  }
+  if (list) {
+    console.log(formatScriptList())
+    return
+  }
   if (!Object.hasOwn(simScripts, name)) {
     throw new Error(`unknown script "${name}". Available: ${Object.keys(simScripts).join(', ')}`)
   }

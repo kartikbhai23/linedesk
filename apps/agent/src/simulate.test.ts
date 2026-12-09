@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import { ActionError, createApiClient } from './api-client.ts'
 import { simScripts } from './sim-scripts.ts'
-import { defaultNumber, explain, parseArgs, playScript } from './simulate.ts'
+import { defaultNumber, explain, formatHelp, formatScriptList, parseArgs, playScript } from './simulate.ts'
 
 type Sent = { action: string; body: any; headers: Record<string, string> }
 
@@ -57,11 +57,39 @@ test('--to takes the number in either form and is never read as the script', () 
   expect(parseArgs(['booking', '--to', '+15550100000', '--fast'])).toEqual({
     to: '+15550100000',
     fast: true,
+    help: false,
+    list: false,
     name: 'booking',
   })
-  expect(parseArgs(['--to=+15550100000'])).toEqual({ to: '+15550100000', fast: false, name: 'leak' })
-  expect(parseArgs([])).toEqual({ to: undefined, fast: false, name: 'leak' })
+  expect(parseArgs(['--to=+15550100000'])).toEqual({
+    to: '+15550100000',
+    fast: false,
+    help: false,
+    list: false,
+    name: 'leak',
+  })
+  expect(parseArgs([])).toEqual({ to: undefined, fast: false, help: false, list: false, name: 'leak' })
   expect(() => parseArgs(['--to'])).toThrow('--to needs a number')
+})
+
+test('--help, --list, and unknown flags are handled cleanly', () => {
+  expect(parseArgs(['--help']).help).toBe(true)
+  expect(parseArgs(['-h']).help).toBe(true)
+  expect(parseArgs(['--list']).list).toBe(true)
+  expect(() => parseArgs(['--bogus'])).toThrow('unknown flag "--bogus"')
+  expect(() => parseArgs(['-x'])).toThrow('unknown flag "-x"')
+
+  const helpText = formatHelp()
+  expect(helpText).toContain('Usage:')
+  expect(helpText).toContain('--list')
+  expect(helpText).toContain('--help')
+
+  const listText = formatScriptList()
+  for (const [name, script] of Object.entries(simScripts)) {
+    expect(listText).toContain(name)
+    expect(listText).toContain(script.from)
+    expect(listText).toContain(script.result.outcome)
+  }
 })
 
 const listing = (numbers: string[]) =>
